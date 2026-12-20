@@ -1,0 +1,4 @@
+pyreadstat
+pandas
+streamlit
+openpyxl
