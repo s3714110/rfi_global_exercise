@@ -196,6 +196,73 @@ report_current_month.to_csv(f"data/report_{current_wave_month}.csv", index=False
 print(f"Report for wave month {current_wave_month} has been generated and saved as data/report_{current_wave_month}.csv")
 
     
+def check_monthly_data(df, dictionary, expected_month):
+    """Check a month's data and raise an error listing any problems.
 
+    """
+
+    monthly_data = df[df['wave_month'] == expected_month]
+
+    errors = []
+    required = dictionary['variable'].dropna().unique()
+    missing = sorted(set(required) - set(monthly_data.columns))
+    if missing:
+        errors.append(f"Missing columns: {', '.join(missing)}.")
+    duplicate_columns = monthly_data.columns[monthly_data.columns.duplicated(keep=False)].unique().tolist()
+    if duplicate_columns:
+        errors.append(f'Duplicate column names found: {duplicate_columns}; checks for these columns were skipped.')
+    usable_columns = set(monthly_data.columns) - set(duplicate_columns)
+    if monthly_data.empty:
+        errors.append(f'No data found for month {expected_month}.')
+
+    def report_rows(message, mask):
+        if mask.any():
+            rows = monthly_data.index[mask].tolist()[:10]
+            errors.append(f'{message}: {int(mask.sum())} row(s); sample row indexes: {rows}.')
+
+    for column in required:
+        if column in usable_columns and column not in ('nps_rec', 'sat_overall'):
+            report_rows(f'{column} is missing', monthly_data[column].isna())
+
+    for column, definitions in dictionary.groupby('variable'):
+        if column not in usable_columns:
+            continue
+        codes = definitions['code'].dropna()
+        if not codes.empty:
+            values = monthly_data[column]
+            invalid = values.notna() & ~values.isin(codes)
+            if invalid.any():
+                examples = values[invalid].value_counts().head(10).to_dict()
+                report_rows(f'{column} has codes not in the dictionary {examples}', invalid)
+
+    if 'resp_id' in usable_columns:
+        ids = pd.to_numeric(monthly_data['resp_id'], errors='coerce')
+        invalid = monthly_data['resp_id'].notna() & (ids.isna() | (ids.abs() == float('inf')))
+        report_rows('resp_id is not a finite number', invalid)
+        report_rows('Duplicate resp_id', ids.notna() & ids.duplicated(keep=False))
+
+    if 'wave_month' in usable_columns:
+        month_text = str(expected_month)
+        if len(month_text) != 6 or not month_text.isdigit() or pd.isna(pd.to_datetime(month_text, format='%Y%m', errors='coerce')):
+            errors.append(f'Invalid expected month {expected_month!r}; use YYYYMM.')
+        else:
+            months = pd.to_numeric(monthly_data['wave_month'], errors='coerce')
+            report_rows(f'wave_month does not match {expected_month}', months.notna() & months.ne(int(month_text)))
+            report_rows('wave_month is not numeric', monthly_data['wave_month'].notna() & months.isna())
+
+    if 'int_date' in usable_columns:
+        dates = pd.to_datetime(monthly_data['int_date'], errors='coerce')
+        report_rows('int_date is not a valid date', monthly_data['int_date'].notna() & dates.isna())
+
+    if 'weight' in usable_columns:
+        weights = pd.to_numeric(monthly_data['weight'], errors='coerce')
+        invalid = monthly_data['weight'].notna() & (weights.isna() | (weights <= 0) | (weights == float('inf')))
+        report_rows('weight must be a positive finite number', invalid)
+
+    if errors:
+        raise ValueError('Monthly data checks failed:\n- ' + '\n- '.join(errors) + '\nCheck the source data and dictionary before reporting.')
+    print(f'Monthly data checks passed for {expected_month} ({len(monthly_data)} rows).')
+
+check_monthly_data(df, data_dictionary, current_wave_month)
 
 
